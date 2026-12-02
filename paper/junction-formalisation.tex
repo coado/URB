@@ -1,0 +1,176 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.7cm]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,allcolors=blue!50!black]{hyperref}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\newtheorem{proposition}{Proposition}
+
+\newcommand{\N}{\mathcal{N}}
+\newcommand{\D}{\mathcal{D}}
+\newcommand{\G}{\mathcal{G}}
+\newcommand{\E}{\mathbb{E}}
+\DeclareMathOperator{\End}{end}
+
+\setlist{itemsep=2pt, topsep=4pt}
+
+\title{Junction-Level Route Choice for\\Connected Autonomous Vehicles in URB}
+\author{}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+The Urban Routing Benchmark (URB) models connected autonomous vehicles (CAVs) that choose one of a few candidate routes at departure and keep it for the whole trip. We formalise an extension in which a CAV chooses an exit at every decision junction it reaches, using the traffic it observes on the way, while human drivers keep URB's route choice. A day becomes a multi-cycle agent--environment-cycle (AEC) game: humans act once, CAVs act once per decision junction, and the next agent is the vehicle whose decision is due first. Each CAV's reward is minus its travel time, paid in one piece per decision. URB is the special case with a single decision at departure.
+\end{abstract}
+
+\section{Introduction}
+
+URB is a benchmark for multi-agent reinforcement learning in urban route choice. Built on RouteRL and the microscopic traffic simulator SUMO, it simulates commuters on a real city network, day after day. Human drivers choose among a few candidate routes with Gawron's day-to-day learning model; after a human-only phase, some of them are replaced by CAVs controlled by reinforcement-learning agents.
+
+In URB a CAV, like a human, chooses one complete route at departure and keeps it until arrival. It cannot react to what happens during the trip, such as a queue forming ahead or a road emptying. Drivers and navigation systems instead revise their route at junctions.
+
+This note formalises that extension. A CAV chooses an exit at every decision junction it reaches, using the traffic it observes on the way; humans keep URB's route choice. We write the resulting day as a multi-cycle AEC game in URB's notation (Section~\ref{sec:game}) and show that URB is its special case with one decision per vehicle (Section~\ref{sec:urb}). Implementation and experiments are left out.
+
+\section{Preliminaries}
+
+\paragraph{AEC games.} In an AEC game, agents act one at a time. After each action the environment moves to a new state, a next-agent function $\upsilon$ selects the agent that acts next, and any agent may receive a reward. AEC games are as expressive as partially observable stochastic games, but they make the order of play explicit, which suits agents that act at different, state-dependent times.
+
+\paragraph{URB.} One day is one episode. Each vehicle $i \in \N = H \cup A$ is a human ($H$) or a CAV ($A$). It travels from origin road $o_i$ to destination road $d_i$, departs at time $s_i$, and has a set $K_i$ of candidate routes. At departure it picks one route from $K_i$; a CAV receives minus its travel time as reward at the end of the day. Every vehicle acts exactly once, in order of departure, so a URB day is a one-cycle AEC game. Humans update their route choices from day to day during the human-only phase; once CAVs are introduced, the human policies stay fixed in the settings we consider.
+
+\section{Road network and decision points}
+\label{sec:network}
+
+The network is a directed graph $G = (R, C)$ whose vertices are roads: $R$ is the set of roads, one per direction of travel, and $(e, e') \in C$ when a vehicle on road $e$ can continue into road $e'$. Road $e$ ends at junction $\End(e) \in V$, where $V$ is the set of junctions. Roads rather than junctions are the vertices because turning restrictions belong to pairs of roads: at the same junction, a vehicle arriving from one road may be allowed into a road that a vehicle arriving from another road may not enter.
+
+Two parameters set where a CAV can decide:
+\begin{itemize}
+  \item the \emph{decision junctions} $\D \subseteq V$, either all junctions or those on the candidate routes;
+  \item the \emph{allowed roads} $G_i \subseteq R$ of CAV $i$, either all roads or the roads of its candidate routes, $G_i = \bigcup K_i$.
+\end{itemize}
+
+\begin{definition}[Admissible exits and decision roads]
+The admissible exits of road $e$ for CAV $i$ are the next roads that stay in $G_i$ and still lead to $d_i$:
+\begin{equation}
+  X_i(e) = \{\, e' : (e, e') \in C,\ e' \in G_i,\ d_i \text{ is reachable from } e' \text{ in } G_i \,\}.
+\end{equation}
+Road $e$ is a \emph{decision road} of CAV $i$ if $\End(e) \in \D$ and $|X_i(e)| \ge 2$.
+\end{definition}
+
+A CAV always holds a complete route to $d_i$. Let $\Pi_i(e)$ be the free-flow fastest path in $G_i$ from road $e$ to $d_i$. Before its first decision the CAV follows $\Pi_i(o_i)$; after choosing exit $x$ it follows $\Pi_i(x)$ until its next decision replaces it. We write $e_i^1, e_i^2, \dots$ for the decision roads on CAV $i$'s route, in order; each depends on the decisions taken before it.
+
+\section{The junction-level game}
+\label{sec:game}
+
+A day is the game
+\begin{equation}
+  \G = \big\langle S,\ \N,\ (A_i)_{i \in \N},\ P,\ (R_i)_{i \in \N},\ (O_i)_{i \in \N},\ \upsilon \big\rangle,
+\end{equation}
+with the same components as URB. A human acts once, at departure. A CAV acts once per decision road on its route, so it may act many times in a day.
+
+\paragraph{Decisions and agent selection.} CAV $i$ takes its first decision at departure and each later one when it leaves the previous decision road:
+\begin{equation}
+  t_i^1 = s_i, \qquad t_i^k = \text{time at which CAV } i \text{ leaves } e_i^{k-1} \quad (k > 1).
+\end{equation}
+Decision $k$ chooses the exit of $e_i^k$, so every decision road on the route gets exactly one decision. The next-agent function $\upsilon$ selects the vehicle whose decision is due first, ties broken by vehicle ID. The simulation stops as soon as a decision is due, so in the state $s$ reached after a transition the earliest decision is due now, and only the tie-break remains:
+\begin{equation}
+  \upsilon(s) = \min \{\, i \in \N : \text{a decision of } i \text{ is due in } s \,\}.
+\end{equation}
+If no decision is due, the day has ended and nobody acts. In a general AEC game, $\upsilon$ gives the probability of each next agent from the state, the current agent and its action; here it is a deterministic function of the new state, and, given the actions, any randomness in the order of play comes from the traffic, through $P$. The simulation waits while the selected vehicle decides, so decisions take no simulated time.
+
+\paragraph{State.} The state at time $t$ is
+\begin{equation}
+  s_t = \big(t,\ (x_i)_{i \in \N},\ (\varphi_j, \theta_j)_{j \in J},\ (b_i)_{i \in A}\big),
+\end{equation}
+where
+\begin{itemize}
+  \item $t \le T_{\max}$ is the clock in seconds;
+  \item $x_i$ is the status of vehicle $i$: scheduled, queued for insertion, driving (lane, position, speed and remaining route) or done (travel time);
+  \item $\varphi_j$ is the phase of traffic light $j \in J$ and $\theta_j$ the time spent in it;
+  \item $b_i = (k_i, t_i^{\mathrm{last}}, e_i^{\mathrm{next}}, h_i)$ is the decision record of CAV $i$: the number of decisions so far, the time of the last one, the next decision road, and the roads already on its route.
+\end{itemize}
+The record $b_i$ determines when the next decision is due, where the current reward piece starts, and which roads the CAV may not re-enter.
+
+\paragraph{Transition.} When CAV $i$ chooses exit $x$ at decision road $e$, its route becomes the current route up to $e$, followed by $\Pi_i(x)$. Traffic then evolves in one-second steps until a decision is due or the day ends: every vehicle has arrived or has been removed as stuck, or $t = T_{\max}$.
+
+\paragraph{Actions.} A human chooses a candidate route, $A_i = \{0, \dots, |K_i| - 1\}$, as in URB. At decision road $e$, a CAV chooses an admissible exit that does not lead back into its route so far:
+\begin{equation}
+  A_i(s) = \{\, x \in X_i(e) : x \notin h_i,\ d_i \text{ is reachable from } x \text{ in } G_i \setminus h_i \,\}.
+\end{equation}
+If this set is empty, $A_i(s) = X_i(e)$. Exits are indexed in a fixed order, and $A_i(s)$ is given to the agent as a mask $m$ over the indices.
+
+\paragraph{Observations.} At decision $k$, on decision road $e$, CAV $i$ observes
+\begin{equation}
+  o_i^k = \big(g_i^k,\ (m_x, f_x)_{x \in X_i(e)}\big),
+\end{equation}
+where
+\begin{itemize}
+  \item $g_i^k$ describes the situation: the clock $t$, the time since departure $t - s_i$, the free-flow travel time from $e$ to $d_i$, and the decision index $k$;
+  \item $f_x$ describes exit $x$: the free-flow travel time along $\Pi_i(x)$, the travel time along $\Pi_i(x)$ at current mean speeds, and the number of vehicles, the number of halting vehicles and the occupancy on the first $\eta$ roads of $\Pi_i(x)$;
+  \item $m_x = 1$ if $x \in A_i(s)$ and $0$ otherwise.
+\end{itemize}
+Humans observe nothing during the day.
+
+\paragraph{Rewards.} Let $t_i^{\mathrm{arr}}$ be the time at which vehicle $i$ arrives, is removed, or the day ends, and let $n_i$ be the number of decisions of CAV $i$. Its travel time in minutes is $\tau_i = (t_i^{\mathrm{arr}} - s_i)/60 + \rho\,\mathbf{1}[i \text{ did not arrive}]$, and its day reward is $R_i = -\tau_i$. The reward is paid in one piece per decision:
+\begin{equation}
+  r_i^k = -\frac{t_i^{k+1} - t_i^k}{60}, \quad k = 1, \dots, n_i, \qquad t_i^{n_i + 1} = t_i^{\mathrm{arr}},
+\end{equation}
+with the penalty $\rho$ added to the last piece, so that $\sum_k r_i^k = R_i$. Piece $r_i^k$ is paid when CAV $i$ next acts, or at the end of the day for the last one. Every CAV is selfish. The other RouteRL behaviours, which mix a CAV's own travel time with the mean travel times of CAVs, humans or all vehicles, split in the same way, by the vehicle-minutes each group accumulates between two decisions.
+
+\paragraph{Objective.} A CAV policy is a map $\pi_i : O_i \to \Delta(A_i)$ with $\pi_i(a \mid o) = 0$ whenever $a$ is masked. CAV $i$ maximises
+\begin{equation}
+  J_i(\pi) = \E\Big[\sum_k r_i^k\Big] = \E[R_i],
+\end{equation}
+and the value of choosing exit $a$ at decision $k$ is
+\begin{equation}
+  Q_i(o, a) = \E\Big[\sum_{m \ge k} r_i^m \;\Big|\; o_i^k = o,\ a_i^k = a\Big],
+\end{equation}
+minus the expected minutes from that decision to arrival. The sum is undiscounted and finite, since the day ends by $T_{\max}$. With the human policies fixed, a solution is a profile of CAV policies $\pi^*$ such that
+\begin{equation}
+  J_i(\pi_i^*, \pi_{-i}^*) \ \ge\ J_i(\pi_i', \pi_{-i}^*) \qquad \forall\, i \in A,\ \forall\, \pi_i',
+\end{equation}
+a Nash equilibrium among CAVs: no CAV can arrive earlier, in expectation, by changing its own policy. It is the CAV counterpart of Wardrop's user equilibrium.
+
+\section{URB as a special case}
+\label{sec:urb}
+
+\begin{proposition}
+If every CAV has a single decision, taken at departure, whose actions are its candidate routes $K_i$, then $\G$ is URB's one-cycle AEC game.
+\end{proposition}
+
+\begin{proof}
+With one decision, $t_i^1 = s_i$, so $\upsilon$ selects vehicles in order of departure and each acts once. The reward has a single piece, $r_i^1 = -(t_i^{\mathrm{arr}} - s_i)/60 - \rho\,\mathbf{1}[i \text{ did not arrive}] = R_i$, paid at the end of the day.
+\end{proof}
+
+Between this case and full junction-level choice, the two parameters of Section~\ref{sec:network} give two settings. With candidate junctions, $\D$ is the set of junctions on the candidate routes and $G_i = \bigcup K_i$: a CAV stays on its candidate roads but can switch between routes where they meet. With every junction, $\D = V$ and $G_i = R$: a CAV can turn at any fork of the network. Table~\ref{tab:compare} summarises the differences from URB.
+
+\begin{table}[h]
+  \centering
+  \caption{URB and junction-level route choice.}
+  \label{tab:compare}
+  \begin{tabular}{lll}
+    \toprule
+                    & URB                    & Junction-level \\
+    \midrule
+    Decisions per CAV & One, at departure    & One per decision road \\
+    Action          & One of $K_i$ routes    & One admissible exit \\
+    Agent selection & Departure order        & Earliest pending decision \\
+    Route           & Fixed at departure     & Replanned at each decision \\
+    Reward          & One per day            & One piece per decision, summing to $R_i$ \\
+    Humans          & One route at departure & Unchanged \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+
+\end{document}
